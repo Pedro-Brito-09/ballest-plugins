@@ -1,0 +1,11 @@
+[meta]
+name = "Tower Builder"
+version = "0.33.0"
+author = "Pedro"
+description = "Track editor kit for tower climbs: towers of cube floors going up, down or sideways, each floor with its own frame, glass and material, followed when moved, turned or tilted by hand; one Ctrl+Z per change."
+min_host = "0.39.0"
+
+[script]
+files = ["main.as"]
+assets = ["tab.png", "white.png"]
+timeout = 1000
