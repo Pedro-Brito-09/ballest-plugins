@@ -19,9 +19,9 @@
 //   * move the whole tower, and select its walls or ground to paint,
 //   * draw guides, and in a test run show which floor the ball is in and the highest it reached.
 //
-// Pieces are BP_Prim_Cube (1000 units at scale 1, pivot at the bottom centre), placed through the game's own
-// prefabs (Editor::SpawnPieces places nothing on this game build), one floor at a time (the game refuses a prefab that
-// would reach outside the level from where the camera is), then lined up exactly.
+// Pieces are BP_Prim_Cube (1000 units at scale 1, pivot at the bottom centre), painted from the editor's own material
+// library, and the editor's flat glass plane for glass; placed the way the palette places a piece (Editor::PlacePieces),
+// one step of the editor's history per action.
 
 [Setting name="Show floor guides" description="Outline the current tower's floors in the editor, the current floor brighter"]
 bool ShowGuides = true;
@@ -38,6 +38,11 @@ float WaterHeight = 127;
 const string CUBE = "/Game/LevelEditor/PackageAssets/MultiplayerLevelEditor/ExampleObjects/BallestPieces/BP_Prim_Cube.BP_Prim_Cube_C";
 const string MESH = "/Game/Art/GreyBoxing/_GENERATED/PC/Box_C559BEB3.Box_C559BEB3";
 const double CUBE_SIZE = 1000;
+// Glass is the editor's own flat glass plane (its library has no glass material to paint a cube with): 10 thick, 300
+// wide and 200 tall at scale 1, its pivot at the bottom centre like the cube's (measured), in the game's hex glass.
+const string GLASS_PIECE = "/Game/LevelEditor/PackageAssets/BallestAssets/MaterialUpdatePieces/MP_FlatGlassPlane.MP_FlatGlassPlane_C";
+const double GLASS_THICK = 10, GLASS_WIDE = 300, GLASS_TALL = 200;
+const string GLASS_LOOK = "MI_GlassHexV2";
 const double PI = 3.14159265358979;
 const double MARGIN = 60;           // round a floor's box, still "in" it
 const double SLAB = 100;            // a bottom's thickness
@@ -81,7 +86,7 @@ array<Material> MATERIALS = {
     Material("blue", "/Game/Art/Materials/Environment/Materials/Instances_2/MI_Env_Blue_Smooth.MI_Env_Blue_Smooth"),
     Material("wine", "/Game/Art/Materials/Environment/Materials/Instances_2/MI_Env_Wine_Smooth.MI_Env_Wine_Smooth"),
     Material("purple", "/Game/Art/Materials/Environment/Materials/Instances_2/MI_Env_Purple_Smooth.MI_Env_Purple_Smooth"),
-    Material("concrete", "/Game/Art/Materials/Environment/Materials/Instances_AJ/MI_Env_White_Concrete.MI_Env_White_Concrete"),
+    Material("concrete", "/Game/Art/Materials/Masters/MI_Concrete.MI_Concrete"),
     Material("copper", "/Game/Art/Materials/Environment/Materials/Instances/MI_Env_Copper.MI_Env_Copper"),
     Material("orange", "/Game/Art/Materials/Environment/Materials/Instances_2/MI_Env_Orange_Smooth.MI_Env_Orange_Smooth"),
     Material("yellow", "/Game/Art/Materials/Environment/Materials/Instances_2/MI_Env_Yellow_Smooth.MI_Env_Yellow_Smooth"),
@@ -639,6 +644,54 @@ class Part
     int kind;
     int material = -1;
     int floor = -1;
+    bool plane = false;     // a glass plane (AsGlassPlane), not a cube
+}
+
+// A glass part as the flat glass plane: the same box, the plane's thin side along the part's thinnest, its pivot at the
+// bottom centre of the plane as turned.
+void AsGlassPlane(Part@ p)
+{
+    double lx = p.sx * CUBE_SIZE, ly = p.sy * CUBE_SIZE, lz = p.sz * CUBE_SIZE;
+    array<double>@ turn = RotMatrix(p.pitch, p.yaw, p.roll);
+    double cx, cy, cz;
+    MatApply(turn, 0, 0, lz / 2, cx, cy, cz);           // the box's middle
+    cx += p.x;
+    cy += p.y;
+    cz += p.z;
+    array<double>@ q;
+    double thick, wide, tall;
+    if (lx <= ly && lx <= lz)
+    {
+        @q = RotMatrix(0, 0, 0);
+        thick = lx;
+        wide = ly;
+        tall = lz;
+    }
+    else if (ly <= lz)
+    {
+        @q = RotMatrix(0, 90, 0);                       // its thin side along the part's Y
+        thick = ly;
+        wide = lx;
+        tall = lz;
+    }
+    else
+    {
+        @q = RotMatrix(90, 0, 0);                       // along the part's Z (a glass bottom)
+        thick = lz;
+        wide = ly;
+        tall = lx;
+    }
+    array<double>@ r = MatMul(turn, q);
+    double ox, oy, oz;
+    MatApply(r, 0, 0, tall / 2, ox, oy, oz);
+    p.x = cx - ox;
+    p.y = cy - oy;
+    p.z = cz - oz;
+    ToRotator(r, p.pitch, p.yaw, p.roll);
+    p.sx = thick / GLASS_THICK;
+    p.sy = wide / GLASS_WIDE;
+    p.sz = tall / GLASS_TALL;
+    p.plane = true;
 }
 
 double NormalYaw(double yaw)
@@ -1054,6 +1107,7 @@ array<Part@>@ RoomFrame(const Tower@ t, int k, bool withSlabs)
     return parts;
 }
 
+bool glassPlanes = true;        // MapFrame gives glass as glass planes (false: as the M_Glass cubes up to 0.33.0)
 array<Part@>@ MapFrame(const Tower@ t, int k)
 {
     int saved = gRef;
@@ -1062,9 +1116,7 @@ array<Part@>@ MapFrame(const Tower@ t, int k)
     array<double>@ r = RefRot(t);
     gRef = saved;
     bool plain = r[2] == 0 && r[5] == 0 && r[0] == 1;
-    if (plain)
-        return parts;
-    for (uint i = 0; i < parts.length(); i++)
+    for (uint i = 0; i < parts.length() && !plain; i++)
     {
         Part@ p = parts[i];
         double wx, wy, wz;
@@ -1074,6 +1126,9 @@ array<Part@>@ MapFrame(const Tower@ t, int k)
         p.z = t.oz + wz;
         ToRotator(MatMul(r, RotMatrix(p.pitch, p.yaw, p.roll)), p.pitch, p.yaw, p.roll);
     }
+    for (uint i = 0; i < parts.length() && glassPlanes; i++)
+        if (parts[i].material == GLASS_MATERIAL)
+            AsGlassPlane(parts[i]);
     return parts;
 }
 
@@ -1291,6 +1346,17 @@ array<Part@>@ AllFrameShapes(const Tower@ t)
         }
     }
     SetLegacy(0);
+    // and its glass as up to 0.33.0 built it (cubes in M_Glass)
+    glassPlanes = false;
+    CacheWalls(t);
+    for (int k = 0; k < int(t.floors.length()); k++)
+    {
+        array<Part@>@ fp = MapFrame(t, k);
+        for (uint i = 0; i < fp.length(); i++)
+            if (fp[i].material == GLASS_MATERIAL)
+                frame.insertLast(fp[i]);
+    }
+    glassPlanes = true;
     return frame;
 }
 
@@ -1545,6 +1611,8 @@ string MatName(int m)
 {
     if (m < 0 || m >= int(MATERIALS.length()))
         return "";
+    if (m == GLASS_MATERIAL)
+        return GLASS_LOOK;                  // the glass plane's own
     string path = MATERIALS[m].path;
     int dot = path.findLast(".");
     return dot >= 0 ? path.substr(dot + 1) : path;
@@ -1589,7 +1657,7 @@ void Survey(bool mayFollow = false)
             continue;
         int f = FloorOfPoint(t, x, y, z);
         int kind = OBSTACLE;
-        bool cube = false;
+        int pieceShape = -1;                     // read once, when a part could be this piece: 0 other, 1 cube, 2 glass plane
         double sx = 0, sy = 0, sz = 0;
         string material = "?";              // read once, when a part could be this piece
         for (uint j = 0; j < frame.length(); j++)
@@ -1597,12 +1665,15 @@ void Survey(bool mayFollow = false)
             Part@ p = frame[j];
             if (!Near(p.x, x, 2) || !Near(p.y, y, 2) || !Near(p.z, z, 2))
                 continue;
-            if (!cube)
+            if (pieceShape < 0)
             {
-                if (Editor::PieceClass(pieces[i]).findFirst("BP_Prim_Cube") < 0 || !Editor::GetScale(pieces[i], sx, sy, sz))
+                string cls = Editor::PieceClass(pieces[i]);
+                pieceShape = cls.findFirst("BP_Prim_Cube") >= 0 ? 1 : (cls.findFirst("MP_FlatGlassPlane") >= 0 ? 2 : 0);
+                if (pieceShape == 0 || !Editor::GetScale(pieces[i], sx, sy, sz))
                     break;
-                cube = true;
             }
+            if ((pieceShape == 2) != p.plane)
+                continue;
             if (Near(p.sx, sx, 0.002) && Near(p.sy, sy, 0.002) && Near(p.sz, sz, 0.002))
             {
                 if (material == "?")
@@ -1867,8 +1938,8 @@ array<int>@ Spawn(const array<Part@>@ parts, const string &in group = "")
     {
         const Part@ p = parts[i];
         int m = p.material >= 0 && p.material < int(MATERIALS.length()) ? p.material : 0;
-        classes.insertLast(CUBE);
-        materials.insertLast(MATERIALS[m].path);
+        classes.insertLast(p.plane ? GLASS_PIECE : CUBE);
+        materials.insertLast(p.plane ? "" : MATERIALS[m].path);
         array<double> one = {p.x, p.y, p.z, p.pitch, p.yaw, p.roll, p.sx, p.sy, p.sz};
         for (uint j = 0; j < one.length(); j++)
             transforms.insertLast(one[j]);
@@ -1884,13 +1955,26 @@ array<int>@ Spawn(const array<Part@>@ parts, const string &in group = "")
     return ids;
 }
 
-// Places floor k's frame. Returns false when nothing could be placed.
-// Floor k's frame as one of the editor's groups, named after its tower and floor ("tower 1 - floor 3"): saved with the
-// map, shown in the outliner, and selecting a piece of it tells the plugin which tower and floor it is.
+// Floor k's frame as one of the editor's groups, named after its tower and floor ("tower 1", floor 3: "tower1Floor3";
+// the editor takes letters and digits only, 64 at most): saved with the map, shown in the outliner, and selecting a
+// piece of it tells the plugin which tower and floor it is.
+string GroupPrefix(const string &in tower)
+{
+    string key;
+    for (uint i = 0; i < tower.length() && key.length() < 48; i++)
+    {
+        uint8 c = tower[i];
+        if ((c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122))
+            key += tower.substr(i, 1);
+    }
+    return (key == "" ? "tower" : key) + "Floor";
+}
 string GroupName(const Tower@ t, int k)
 {
-    return t.name + " - floor " + (k + 1);
+    return GroupPrefix(t.name) + (k + 1);
 }
+
+// Places floor k's frame. Returns false when nothing could be placed.
 
 bool SpawnFrame(const Tower@ t, int k)
 {
@@ -3381,7 +3465,7 @@ void FollowTheSelection()
     string group = Editor::SelectionGroupName();
     for (uint i = 0; i < towers.length() && group != ""; i++)
     {
-        string prefix = towers[i].name + " - floor ";
+        string prefix = GroupPrefix(towers[i].name);
         if (group.findFirst(prefix) != 0)
             continue;
         int n = int(parseInt(group.substr(prefix.length())));

@@ -7,7 +7,8 @@ opens as a tab in the editor's left panel.
 ## Towers and floors
 
 - **Build a tower** standing on the water: a chain of cube floors (100 × 100 × 100 studs by default), each one a
-  room with its walls, glass side, floor and ceiling built around it. Several towers can share one map.
+  room with its walls, glass side (the editor's own flat glass), floor and ceiling built around it. Several towers can
+  share one map.
 - **Add floors** up, down or to any side of the current one; the floors after it move along. Change which way a floor
   joins the one before it, or delete a floor, the same way.
 - **Each floor its own look:** frame style (hollow shaft, open frame, no frame), glass side, solid bottom, and its
@@ -21,8 +22,9 @@ opens as a tab in the editor's left panel.
   with it.
 - **By hand works too:** drag, turn or tilt a whole tower or any floor with the editor's gizmo, and the tower follows.
   Floors built after a turned or tilted floor carry on from it.
-- Each floor's frame is one of the editor's groups, named `<tower> - floor N`: clicking a wall selects that floor, and
-  selecting a piece makes its tower and floor the current ones.
+- Each floor's frame is one of the editor's groups, named after its tower and floor (`tower1Floor3`: the editor takes
+  letters and digits only): clicking a wall selects that floor, and selecting a piece makes its tower and floor the
+  current ones.
 
 ## Undo
 
