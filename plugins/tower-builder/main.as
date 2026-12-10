@@ -2197,6 +2197,7 @@ void Save()
 
 void LoadFor(const string &in mapName)
 {
+    building = -1;
     string key = KeyFor(mapName);
     string saved = Storage::Get(key, "");
     // a new map that was just saved under a name keeps the towers it was built with
@@ -2238,7 +2239,11 @@ string Key(double x, double y, double z, double sx, double sy, double sz)
 }
 
 // Every piece's place, added up (rounded, so the order the editor lists them in doesn't matter), and how many.
-string Fingerprint()
+// With `looks`, how the pieces look too: a repaint moves nothing, and still is a change for Ctrl+Z to take back. Looks
+// are read again only when the map or the editor's history moved (Fresh: always), not every frame.
+string looksKey, looksPrint;
+
+string Fingerprint(bool looks = false, bool fresh = false)
 {
     array<int>@ pieces = Editor::Pieces();
     int64 sum = 0;
@@ -2253,7 +2258,34 @@ string Fingerprint()
         if (Editor::GetRotation(pieces[i], pitch, yaw, roll))
             sum += int64(Math::floor(NormalYaw(yaw) * 10 + 0.5)) * 17;
     }
-    return "" + pieces.length() + ":" + formatInt(sum);
+    string plain = "" + pieces.length() + ":" + formatInt(sum);
+    if (!looks)
+        return plain;
+    string key = plain + "#" + Editor::HistoryMoves();
+    if (fresh || key != looksKey)
+    {
+        int64 paint = 0;
+        for (uint i = 0; i < pieces.length(); i++)
+        {
+            double x, y, z;
+            if (!Editor::GetLocation(pieces[i], x, y, z))
+                continue;
+            // each piece's material, weighed by where it is: two floors swapping colours is a change too
+            int64 where = (int64(Math::floor(x + 0.5)) * 31 + int64(Math::floor(y + 0.5)) * 37 + int64(Math::floor(z + 0.5)) * 41) % 1000003;
+            paint += TextHash(Editor::GetMaterial(pieces[i])) * (where < 0 ? -where + 1 : where + 1);
+        }
+        looksKey = key;
+        looksPrint = plain + ":" + formatInt(paint);
+    }
+    return looksPrint;
+}
+
+int64 TextHash(const string &in text)
+{
+    int64 h = 1469598103;
+    for (uint i = 0; i < text.length(); i++)
+        h = (h * 16777619 + text[i]) % 2147483647;
+    return h;
 }
 
 // --- actions ------------------------------------------------------------------------------------------------------
@@ -2299,20 +2331,56 @@ void Build()
     towers.insertLast(t);
     cur = int(towers.length()) - 1;
     current = 0;
-    int made = 0;
-    for (int k = 0; k < int(t.floors.length()); k++)
-    {
-        if (!SpawnFrame(T(), k))
-            break;
-        made++;
-    }
+    building = cur;
+    buildNext = 0;
+    buildSteps = 0;
+    buildFailed = false;
     Save();
     ShowPage();
-    if (made < int(t.floors.length()))
+    ContinueBuild();
+}
+
+// A tower is built as many floors a frame as fit in BUILD_SLICE (a floor takes the editor 50 to 70 ms, measured): up to
+// about 10 floors are one undo step, a taller tower a step per frame instead of one frame past the plugin's time budget.
+// -1 when no tower is being built.
+int building = -1;
+int buildNext = 0, buildSteps = 0;
+bool buildFailed = false;
+const double BUILD_SLICE = 0.6;
+
+void ContinueBuild()
+{
+    if (building < 0)
+        return;
+    if (building >= int(towers.length()))
+    {
+        building = -1;
+        return;
+    }
+    Tower@ t = towers[building];
+    double start = Host::Time();
+    while (buildNext < int(t.floors.length()) && Host::Time() - start < BUILD_SLICE)
+    {
+        if (!SpawnFrame(t, buildNext))
+        {
+            buildFailed = true;
+            break;
+        }
+        buildNext++;
+    }
+    buildSteps++;
+    int made = buildNext;
+    if (!buildFailed && made < int(t.floors.length()))
+    {
+        Status("building " + t.name + ": " + made + " of " + t.floors.length() + " floors", false);
+        return;
+    }
+    building = -1;
+    if (buildFailed)
         Status("built " + made + " of " + t.floors.length() + " floors: " + SpawnTrouble() +
                ", then use \"rebuild frame\" on the missing floors", true);
     else
-        Status("built " + T().name + ": " + made + " floors (" + made + " undo steps)", false);
+        Status("built " + t.name + ": " + made + " floors (" + (buildSteps == 1 ? "one undo step" : "" + buildSteps + " undo steps") + ")", false);
 }
 
 string FloorName(int k)
@@ -3286,9 +3354,9 @@ void RefreshInfo()
             mine++;
     Tower@ t = T();
     towerLabel.text = t.name + " (" + (cur + 1) + "/" + towers.length() + ")";
-    towerInfo.text = t.floors.length() + " floors; " + mine + " piece(s) of yours inside";
+    towerInfo.text = "" + t.floors.length() + " floors, " + mine + " of your pieces inside";
     floorLabel.text = "floor " + (current + 1) + " / " + t.floors.length();
-    floorInfo.text = FloorPieces(current, false).length() + " piece(s) here; " +
+    floorInfo.text = "" + FloorPieces(current, false).length() + " pieces here, " +
                      (current == 0 ? "the first floor" : DIRECTION_NAMES[t.floors[current].direction] + " of floor " + current);
 }
 
@@ -3530,15 +3598,15 @@ void Update(float dt)
         lastMap2 = mapNow;
         mapStillSince = Host::Time();
     }
-    if (mapNow != checkedMap && cur >= 0 && Host::Time() - mapStillSince > 0.4 && !Input::Down(Input::MouseLeft))
+    if (mapNow != checkedMap && cur >= 0 && building < 0 && Host::Time() - mapStillSince > 0.4 && !Input::Down(Input::MouseLeft))
     {
         checkedMap = mapNow;
         Survey(true);
     }
-    if (handMoved && cur >= 0)
+    if (handMoved && cur >= 0 && building < 0)
     {
         handMoved = false;
-        string fixBefore = Fingerprint();
+        string fixBefore = Fingerprint(true);
         string fixRecord = PackAll();
         Editor::BeginUndoStep("Tower Builder");
         Survey(false);
@@ -3552,7 +3620,7 @@ void Update(float dt)
     }
 
     // whatever a button does to the map is one step of the editor's undo history: one Ctrl+Z takes it all back
-    string before = Fingerprint();
+    string before = Fingerprint(true);
     string recordBefore = PackAll();
     Editor::BeginUndoStep("Tower Builder");
     HandleButtons();
@@ -3581,7 +3649,7 @@ int lookFrames = 0;
 
 void NoteAction(const string &in before, const string &in recordBefore)
 {
-    string after = Fingerprint();
+    string after = Fingerprint(true, true);
     string recordAfter = PackAll();
     if (after == before)
         return;                 // nothing in the map changed: nothing for Ctrl+Z to take back
@@ -3627,7 +3695,7 @@ void FollowHistory()
     if (lookFrames <= 0)
         return;
     lookFrames--;
-    string print = Fingerprint();
+    string print = Fingerprint(true, true);
     if (doneSteps.length() > 0 && print == doneSteps[doneSteps.length() - 1].printBefore)
     {
         Done d = doneSteps[doneSteps.length() - 1];
@@ -3650,6 +3718,11 @@ void FollowHistory()
 
 void HandleButtons()
 {
+    if (building >= 0)
+    {
+        ContinueBuild();        // the buttons wait until the tower stands
+        return;
+    }
     if (cur < 0 || setupShown)
     {
         if (fromViewButton.Clicked())

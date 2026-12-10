@@ -1,6 +1,6 @@
 [meta]
 name = "Tower Builder"
-version = "0.34.0"
+version = "0.35.0"
 author = "Pedro"
 description = "Track editor kit for tower climbs: towers of cube floors going up, down or sideways, each floor with its own frame, glass and material, followed when moved, turned or tilted by hand; one Ctrl+Z per change."
 min_host = "0.39.0"
