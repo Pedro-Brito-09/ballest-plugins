@@ -29,7 +29,8 @@ opens as a tab in the editor's left panel.
 ## Undo
 
 Every button is one step of the editor's own history: one **Ctrl+Z** takes the whole change back, one **Ctrl+Y**
-brings it again.
+brings it again. A new tower is built as fast as the editor allows without stalling the game: about 10 floors a
+frame, so a 10-floor tower is one step, and a taller one takes a Ctrl+Z for each 10 or so floors.
 
 ## Also
 
